@@ -1,84 +1,168 @@
 /**
  * Servidor Express para manejar Stripe Payments
- * Ejecutar: node backend/stripe-server.js
+ * Versión PRODUCCIÓN - Configurado para Render
+ * Ejecutar: node stripe-server.js
  */
 
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY || 'sk_test_51SsWccPtFqcuTlFAzNrbcV7OIFRwce5StllpHLybPhPfdqwBjOBvrwe9vp3hxZZK7bMIo0afpDEBwbioMO0hxsgw006dQI4FBt');
 const bodyParser = require('body-parser');
 const { createClient } = require('@supabase/supabase-js');
 
+// ============================================
+// VALIDACIÓN DE VARIABLES DE ENTORNO (CRÍTICO)
+// ============================================
+console.log('🚀 Iniciando servidor de Stripe...');
+console.log('📋 Verificando variables de entorno...');
+
+// Verificar Stripe
+if (!process.env.STRIPE_SECRET_KEY) {
+  console.error('❌ ERROR CRÍTICO: STRIPE_SECRET_KEY no está definida');
+  console.error('🔍 Debes configurar esta variable en Render');
+  process.exit(1);
+}
+
+// Verificar Supabase
+if (!process.env.SUPABASE_URL) {
+  console.error('❌ ERROR CRÍTICO: SUPABASE_URL no está definida');
+  console.error('🔍 Debes configurar esta variable en Render');
+  process.exit(1);
+}
+
+if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  console.error('❌ ERROR CRÍTICO: SUPABASE_SERVICE_ROLE_KEY no está definida');
+  console.error('🔍 Debes configurar esta variable en Render');
+  process.exit(1);
+}
+
+console.log('✅ Variables de entorno verificadas correctamente');
+
+// ============================================
+// INICIALIZACIÓN DE SERVICIOS
+// ============================================
+const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+const supabase = createClient(
+  process.env.SUPABASE_URL, 
+  process.env.SUPABASE_SERVICE_ROLE_KEY
+);
+
 const app = express();
-
-// Inicializar Supabase Admin (usa la clave de servicio con permisos completos)
-const supabaseUrl = process.env.SUPABASE_URL || 'https://ujdhhopoqwqvhtdvjvyd.supabase.co';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVqZGhob3BvcXdxdmh0ZHZqdnlkIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTczMzAxODM4MiwiZXhwIjo0ODg2NjE4MzgyfQ.tKe7oLgdkv35-2o0w8qqVYFr6gKMOPRhxY9_9l5pAHU';
-
-const supabase = createClient(supabaseUrl, supabaseServiceKey);
 const PORT = process.env.PORT || 3001;
 
-// Middleware
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+// ============================================
+// CONFIGURACIÓN CORS MEJORADA PARA PRODUCCIÓN
+// ============================================
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+
+console.log('🔒 Orígenes CORS configurados:', allowedOrigins.length ? allowedOrigins : 'NINGUNO (solo localhost en desarrollo)');
+
 const corsOptions = {
   origin: function (origin, callback) {
-    if (!origin) return callback(null, true); // allow non-browser clients (curl, Postman, device)
-    // Permitir localhost y 127.0.0.1 para desarrollo
-    if (!origin || origin.includes('localhost') || origin.includes('127.0.0.1') || origin.includes('192.168')) {
+    // 1. PERMITIR APPS MÓVILES (no tienen origen)
+    if (!origin) {
       return callback(null, true);
     }
-    // Si hay origenes permitidos configurados, verificar también esos
-    if (allowedOrigins.length === 0 || allowedOrigins.indexOf(origin) !== -1) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'));
+
+    // 2. MODO DESARROLLO - permitir localhost
+    if (process.env.NODE_ENV !== 'production') {
+      if (origin.includes('localhost') || 
+          origin.includes('127.0.0.1') || 
+          origin.includes('192.168')) {
+        return callback(null, true);
+      }
     }
+
+    // 3. MODO PRODUCCIÓN - solo orígenes permitidos
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    // 4. RECHAZAR CUALQUIER OTRO ORIGEN
+    console.log('🚫 Bloqueado por CORS:', origin);
+    callback(new Error('No autorizado por CORS'));
   },
   optionsSuccessStatus: 200,
 };
 
+// Middlewares
 app.use(cors(corsOptions));
 app.use(bodyParser.json({ limit: '50mb' }));
 app.use(bodyParser.urlencoded({ limit: '50mb', extended: true }));
 
-// Health check
+// ============================================
+// RUTAS DE DIAGNÓSTICO
+// ============================================
+
+/**
+ * GET /health
+ * Verificar que el servidor está vivo
+ */
 app.get('/health', (req, res) => {
-  res.json({ status: 'Servidor Stripe activo' });
+  res.json({ 
+    status: '✅ Servidor Stripe activo',
+    environment: process.env.NODE_ENV || 'development',
+    timestamp: new Date().toISOString(),
+    version: '1.0.0-produccion'
+  });
 });
+
+/**
+ * GET /test-config
+ * Verificar configuración (útil para debugging)
+ */
+app.get('/test-config', (req, res) => {
+  res.json({
+    success: true,
+    environment: process.env.NODE_ENV,
+    cors_origins: allowedOrigins,
+    has_stripe_key: !!process.env.STRIPE_SECRET_KEY,
+    stripe_key_type: process.env.STRIPE_SECRET_KEY?.startsWith('sk_live') ? 'produccion' : 'prueba',
+    has_supabase: !!(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY),
+    supabase_url: process.env.SUPABASE_URL ? '✓ configurada' : '✗ faltante',
+    port: PORT,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// ============================================
+// RUTAS DE STRIPE
+// ============================================
 
 /**
  * POST /create-payment-intent
  * Crea un Payment Intent en Stripe
- * 
- * Body:
- * {
- *   amount: number (en centavos, ej: 1000 = $10.00)
- *   currency: string (ej: 'mxn')
- *   description: string (ej: 'Compra en PAPPIRO')
- *   customer_email?: string
- * }
  */
 app.post('/create-payment-intent', async (req, res) => {
   try {
     const { amount, currency = 'mxn', description, customer_email } = req.body;
 
     if (!amount || amount <= 0) {
-      return res.status(400).json({ error: 'Monto inválido' });
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Monto inválido' 
+      });
     }
 
-    // Restringir a métodos de pago 'card' para evitar métodos que redirigen
+    console.log(`💳 Creando payment intent por $${amount/100} ${currency}`);
+
     const paymentIntent = await stripe.paymentIntents.create({
-      amount: Math.round(amount), // Convertir a centavos si es necesario
+      amount: Math.round(amount),
       currency: currency.toLowerCase(),
       description: description || 'Compra en PAPPIRO',
       receipt_email: customer_email,
       payment_method_types: ['card'],
       metadata: {
         order_source: 'mobile_app',
-        app_version: '1.0.0'
+        app_version: '1.0.0',
+        environment: process.env.NODE_ENV || 'development'
       }
     });
+
+    console.log(`✅ Payment Intent creado: ${paymentIntent.id}`);
 
     res.json({
       success: true,
@@ -88,10 +172,11 @@ app.post('/create-payment-intent', async (req, res) => {
       status: paymentIntent.status
     });
   } catch (error) {
-    console.error('Error creando Payment Intent:', error);
+    console.error('❌ Error creando Payment Intent:', error);
     res.status(500).json({
       success: false,
-      error: error.message || 'Error creando payment intent'
+      error: error.message || 'Error creando payment intent',
+      code: error.code
     });
   }
 });
@@ -99,26 +184,25 @@ app.post('/create-payment-intent', async (req, res) => {
 /**
  * POST /confirm-payment
  * Confirma el pago usando un token de tarjeta
- * 
- * Body:
- * {
- *   payment_intent_id: string
- *   token: string (Stripe token)
- *   cardholder_name?: string
- * }
  */
 app.post('/confirm-payment', async (req, res) => {
   try {
     const { payment_intent_id, token, cardholder_name } = req.body;
 
     if (!payment_intent_id || !token) {
-      return res.status(400).json({ error: 'Faltan parámetros requeridos' });
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Faltan parámetros requeridos' 
+      });
     }
 
-    // Confirmar el payment intent con el token
+    console.log(`💳 Confirmando pago: ${payment_intent_id}`);
+
     const paymentIntent = await stripe.paymentIntents.confirm(payment_intent_id, {
       payment_method: token
     });
+
+    console.log(`✅ Pago confirmado: ${paymentIntent.id} - Estado: ${paymentIntent.status}`);
 
     res.json({
       success: true,
@@ -129,7 +213,7 @@ app.post('/confirm-payment', async (req, res) => {
       amountReceived: paymentIntent.amount_received
     });
   } catch (error) {
-    console.error('Error confirmando pago:', error);
+    console.error('❌ Error confirmando pago:', error);
     res.status(500).json({
       success: false,
       error: error.message || 'Error confirmando pago',
@@ -141,29 +225,19 @@ app.post('/confirm-payment', async (req, res) => {
 /**
  * POST /create-payment-method
  * Crea un Payment Method en Stripe
- * 
- * Body:
- * {
- *   type: 'card',
- *   card: {
- *     number: string
- *     exp_month: number
- *     exp_year: number
- *     cvc: string
- *   },
- *   billing_details: {
- *     name: string
- *     email?: string
- *   }
- * }
  */
 app.post('/create-payment-method', async (req, res) => {
   try {
     const { type = 'card', card, billing_details } = req.body;
 
     if (!card || !billing_details?.name) {
-      return res.status(400).json({ error: 'Datos de tarjeta incompletos' });
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Datos de tarjeta incompletos' 
+      });
     }
+
+    console.log(`💳 Creando método de pago para: ${billing_details.name}`);
 
     const paymentMethod = await stripe.paymentMethods.create({
       type: type,
@@ -179,6 +253,8 @@ app.post('/create-payment-method', async (req, res) => {
       }
     });
 
+    console.log(`✅ Método de pago creado: ${paymentMethod.id}`);
+
     res.json({
       success: true,
       paymentMethodId: paymentMethod.id,
@@ -191,7 +267,7 @@ app.post('/create-payment-method', async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Error creando Payment Method:', error);
+    console.error('❌ Error creando Payment Method:', error);
     res.status(400).json({
       success: false,
       error: error.message || 'Error creando método de pago',
@@ -208,6 +284,8 @@ app.get('/payment-intent/:payment_intent_id', async (req, res) => {
   try {
     const { payment_intent_id } = req.params;
 
+    console.log(`🔍 Consultando payment intent: ${payment_intent_id}`);
+
     const paymentIntent = await stripe.paymentIntents.retrieve(payment_intent_id);
 
     res.json({
@@ -220,7 +298,7 @@ app.get('/payment-intent/:payment_intent_id', async (req, res) => {
       lastPaymentError: paymentIntent.last_payment_error
     });
   } catch (error) {
-    console.error('Error obteniendo Payment Intent:', error);
+    console.error('❌ Error obteniendo Payment Intent:', error);
     res.status(500).json({
       success: false,
       error: error.message
@@ -237,12 +315,19 @@ app.post('/cancel-payment', async (req, res) => {
     const { payment_intent_id, cancellation_reason } = req.body;
 
     if (!payment_intent_id) {
-      return res.status(400).json({ error: 'payment_intent_id requerido' });
+      return res.status(400).json({ 
+        success: false, 
+        error: 'payment_intent_id requerido' 
+      });
     }
+
+    console.log(`🗑️ Cancelando payment intent: ${payment_intent_id}`);
 
     const paymentIntent = await stripe.paymentIntents.cancel(payment_intent_id, {
       cancellation_reason: cancellation_reason || 'requested_by_customer'
     });
+
+    console.log(`✅ Payment intent cancelado: ${payment_intent_id}`);
 
     res.json({
       success: true,
@@ -250,7 +335,7 @@ app.post('/cancel-payment', async (req, res) => {
       status: paymentIntent.status
     });
   } catch (error) {
-    console.error('Error cancelando pago:', error);
+    console.error('❌ Error cancelando pago:', error);
     res.status(500).json({
       success: false,
       error: error.message
@@ -260,24 +345,23 @@ app.post('/cancel-payment', async (req, res) => {
 
 /**
  * POST /upload-image
- * Sube una imagen a Supabase Storage usando permisos de admin
- * Body: FormData con file
+ * Sube una imagen a Supabase Storage
  */
 app.post('/upload-image', async (req, res) => {
   try {
-    // Para recibir archivos como base64 en JSON
     const { fileName, fileBase64, mimeType } = req.body;
 
     if (!fileBase64 || !fileName) {
-      return res.status(400).json({ error: 'fileName y fileBase64 requeridos' });
+      return res.status(400).json({ 
+        success: false, 
+        error: 'fileName y fileBase64 requeridos' 
+      });
     }
 
-    // Convertir base64 a Buffer
+    console.log(`📤 Subiendo imagen: ${fileName}`);
+
     const buffer = Buffer.from(fileBase64, 'base64');
 
-    console.log(`📤 Subiendo imagen al backend: ${fileName}`);
-
-    // Subir a Supabase Storage con permisos de admin
     const { data, error } = await supabase.storage
       .from('Imagenes')
       .upload(fileName, buffer, {
@@ -294,9 +378,8 @@ app.post('/upload-image', async (req, res) => {
       });
     }
 
-    console.log(`✓ Imagen subida: ${fileName}`);
+    console.log(`✅ Imagen subida: ${fileName}`);
 
-    // Obtener URL pública
     const { data: publicUrlData } = supabase.storage
       .from('Imagenes')
       .getPublicUrl(fileName);
@@ -307,7 +390,7 @@ app.post('/upload-image', async (req, res) => {
       fileName: fileName
     });
   } catch (error) {
-    console.error('Error en /upload-image:', error);
+    console.error('❌ Error en /upload-image:', error);
     res.status(500).json({
       success: false,
       error: error.message || 'Error en servidor'
@@ -315,25 +398,31 @@ app.post('/upload-image', async (req, res) => {
   }
 });
 
-// Manejo de errores global
+// ============================================
+// MANEJO DE ERRORES GLOBAL
+// ============================================
 app.use((err, req, res, next) => {
-  console.error('Error:', err);
+  console.error('❌ Error no manejado:', err);
   res.status(500).json({
     success: false,
     error: err.message || 'Error interno del servidor'
   });
 });
 
+// ============================================
+// INICIO DEL SERVIDOR
+// ============================================
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`✅ Servidor Stripe ejecutándose en puerto ${PORT}`);
-  console.log(`📍 URLs accesibles:`);
-  console.log(`   - Local:   http://localhost:${PORT}`);
-  console.log(`   - LAN:     http://<tu-ip-local>:${PORT}`);
-  console.log(`   - ngrok:   https://tu-ngrok-url.ngrok.io`);
-  console.log(`✔️  Health check: GET http://localhost:${PORT}/health`);
-  console.log(`🔒 CORS: ${allowedOrigins.length ? 'Orígenes configurados: ' + allowedOrigins.join(', ') : 'Permitir localhost/127.0.0.1/192.168.*'}`);
-  console.log(`\n⚙️  Configura en tus apps:`);
-  console.log(`   - MovilAntesStripe/.env.local: EXPO_PUBLIC_STRIPE_BACKEND_URL=http://localhost:3001`);
-  console.log(`   - Dashboard/.env.local:        VITE_STRIPE_BACKEND_URL=http://localhost:3001`);
-  console.log(`\n💡 Para desarrollo remoto, usa tu IP local en lugar de localhost`);
+  console.log('\n' + '='.repeat(50));
+  console.log('🚀 SERVIDOR STRIPE INICIADO CORRECTAMENTE');
+  console.log('='.repeat(50));
+  console.log(`📡 Puerto: ${PORT}`);
+  console.log(`🌍 Entorno: ${process.env.NODE_ENV || 'development'}`);
+  console.log(`🔑 Stripe: ${process.env.STRIPE_SECRET_KEY?.startsWith('sk_live') ? 'PRODUCCIÓN' : 'PRUEBA'}`);
+  console.log(`💾 Supabase: ${process.env.SUPABASE_URL ? '✓ Conectado' : '✗ Error'}`);
+  console.log(`🌐 URL pública: https://servidor-stripe-z690.onrender.com`);
+  console.log(`🏥 Health check: GET /health`);
+  console.log(`🔧 Test config: GET /test-config`);
+  console.log(`🔒 CORS orígenes: ${allowedOrigins.length ? allowedOrigins.join(', ') : 'localhost (desarrollo)'}`);
+  console.log('='.repeat(50) + '\n');
 });
